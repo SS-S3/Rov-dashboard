@@ -1,0 +1,3 @@
+- [ ] Implement median-based + rate-limited depth filtering in `src/app/components/useTelemetry.ts`
+- [ ] Quantize filtered depth to 1 decimal before feeding EMA + pushing `depthHistory`
+- [ ] Verify “Depth vs Time” chart becomes smooth/linear (no spiky spikes)
