@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState, useCallback } from "react";
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Area, AreaChart } from "recharts";
 import { useTelemetry } from "./components/useTelemetry";
 import { ArcGauge } from "./components/ArcGauge";
@@ -69,17 +69,70 @@ function Badge({ children, bg, color }: { children: React.ReactNode; bg: string;
 
 type HeaderParam = { k: string; v: string; color: string };
 
+type LogRow = {
+  t: number; depth: number; speed: number; battery: number; voltage: number;
+  roll: number; pitch: number; yaw: number; heading: number;
+  ph: number; temp: number; conductivity: number; tds: number; do_: number; sonar: number;
+  lat: number; lon: number;
+};
+
+const LOG_COLS: (keyof LogRow)[] = [
+  "t","depth","speed","battery","voltage","roll","pitch","yaw","heading",
+  "ph","temp","conductivity","tds","do_","sonar","lat","lon",
+];
+
 export default function App() {
   const tel = useTelemetry();
   const trackRef = useRef<{ lat: number; lon: number }[]>([]);
   const anchorLat = 12.384;
   const anchorLon = 77.002;
 
+  const [recording, setRecording] = useState(false);
+  const logRef = useRef<LogRow[]>([]);
+  const recStartRef = useRef<number>(0);
+
   // Build track
   useMemo(() => {
     trackRef.current.push({ lat: tel.lat, lon: tel.lon });
     if (trackRef.current.length > 300) trackRef.current.shift();
   }, [tel.lat, tel.lon]);
+
+  // Append log row while recording
+  useMemo(() => {
+    if (!recording) return;
+    const t = (Date.now() - recStartRef.current) / 1000;
+    logRef.current.push({
+      t, depth: tel.depth, speed: tel.speed, battery: tel.battery, voltage: tel.voltage,
+      roll: tel.roll, pitch: tel.pitch, yaw: tel.yaw, heading: tel.heading,
+      ph: tel.ph, temp: tel.temp, conductivity: tel.conductivity, tds: tel.tds,
+      do_: tel.do_, sonar: tel.sonar, lat: tel.lat, lon: tel.lon,
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tel.depth, tel.speed, tel.battery, recording]);
+
+  const toggleRecording = useCallback(() => {
+    setRecording((prev) => {
+      if (!prev) {
+        logRef.current = [];
+        recStartRef.current = Date.now();
+      }
+      return !prev;
+    });
+  }, []);
+
+  const exportCsv = useCallback(() => {
+    const rows = logRef.current;
+    if (rows.length === 0) return;
+    const header = LOG_COLS.join(",");
+    const body = rows.map((r) => LOG_COLS.map((k) => r[k]).join(",")).join("\n");
+    const blob = new Blob([header + "\n" + body], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `rov_log_${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
 
   const depthData = tel.depthHistory.map((d) => ({ t: d.t, depth: d.depth }));
   const depthExtents = useMemo(() => {
@@ -164,7 +217,7 @@ export default function App() {
         {/* RIGHT COLUMN: Telemetry + Sensors */}
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {/* TELEMETRY */}
-          <Panel style={{ flex: 1, display: "flex", flexDirection: "column", padding: 12, gap: 10, overflowY: "auto" }}>
+          <Panel style={{ flex: 1, display: "flex", flexDirection: "column", padding: 12, gap: 10, overflow: "hidden" }}>
             {/* Gauges */}
             <div>
               {label("Gauges")}
@@ -182,7 +235,7 @@ export default function App() {
                   <ArcGauge value={tel.battery} max={100} color={S.green} label="Battery" unit="%" sub={`${tel.voltage.toFixed(1)}V`} />
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <ArcGauge value={tel.depth} max={300} color={S.blue} label="Depth" unit="m" />
+                  <ArcGauge value={tel.depth} max={100} color={S.blue} label="Depth" unit="m" />
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <ArcGauge value={tel.speed} max={15} color={S.purple} label="Speed" unit="m/s" />
@@ -195,9 +248,8 @@ export default function App() {
             {/* Attitude */}
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {label("Attitude")}
-              <div style={{ marginTop: 4, display: "flex", gap: 8, alignItems: "flex-start" }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <MissionPlannerAttitudeIndicator
+              <div style={{ marginTop: 4, display: "flex", gap: 8, alignItems: "center", justifyContent: "center" }}>
+                <MissionPlannerAttitudeIndicator
                     roll={tel.roll}
                     pitch={tel.pitch}
                     yaw={tel.yaw}
@@ -209,7 +261,6 @@ export default function App() {
                     armed={tel.armed}
                     alerts={tel.alerts ?? []}
                   />
-                </div>
               </div>
             </div>
 
@@ -225,7 +276,7 @@ export default function App() {
           </Panel>
 
           {/* SENSORS */}
-          <Panel style={{ flex: 1, padding: 8, overflowY: "auto" }}>
+          <Panel style={{ flex: 1, padding: 8, overflow: "hidden" }}>
             {label("Water Quality Sensors")}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 6 }}>
               <SensorCard label="pH" value={tel.ph} unit="" color={S.purple} min={0} max={14} normalMin={6.5} normalMax={8.5} />
@@ -272,6 +323,7 @@ export default function App() {
                 reversed
                 domain={[depthExtents.min, depthExtents.max]}
                 tick={{ fontSize: 8, fill: S.textHint }}
+                tickFormatter={(v: number) => v.toFixed(1)}
               />
               <Area type="monotone" dataKey="depth" stroke={S.blue} strokeWidth={2} fill="url(#depthGrad)" dot={false} isAnimationActive={false} />
             </AreaChart>
@@ -308,14 +360,27 @@ export default function App() {
 
       {/* STATUS BAR */}
       <div style={{ background: S.bgCard, borderTop: `1.5px solid ${S.border}`, height: "4vh", display: "flex", alignItems: "center", paddingInline: 12, gap: 16, flexShrink: 0 }}>
-        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.green }}>● WS MAVLINK LIVE</span>
-        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.green }}>● SERIAL ws://localhost:8765</span>
-        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>PACKETS {tel.packets.toLocaleString()}</span>
-        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>POINTS {tel.points.toLocaleString()} logged</span>
+        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: tel.connected ? S.green : S.red }}>
+          {tel.connected ? "● WS MAVLINK LIVE" : "○ WS MAVLINK OFFLINE"}
+        </span>
+        {/* <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.green }}>● SERIAL ws://localhost:8765</span> */}
+        {/* <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>PACKETS {tel.packets.toLocaleString()}</span> */}
+        {/* <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>POINTS {tel.points.toLocaleString()} logged</span> */}
         <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>LOG SIZE {tel.logSize.toFixed(1)} MB</span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", background: "transparent", border: `1.5px solid ${S.textPrimary}`, borderRadius: 4, padding: "2px 10px", cursor: "pointer", color: S.textPrimary }}>■ STOP REC</button>
-          <button style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", background: "transparent", border: `1.5px solid ${S.blue}`, borderRadius: 4, padding: "2px 10px", cursor: "pointer", color: S.blue }}>↓ EXPORT CSV</button>
+          <button
+            onClick={toggleRecording}
+            style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", background: "transparent", border: `1.5px solid ${recording ? S.red : S.green}`, borderRadius: 4, padding: "2px 10px", cursor: "pointer", color: recording ? S.red : S.green }}
+          >
+            {recording ? "■ STOP REC" : "● START REC"}
+          </button>
+          <button
+            onClick={exportCsv}
+            disabled={logRef.current.length === 0}
+            style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", background: "transparent", border: `1.5px solid ${S.blue}`, borderRadius: 4, padding: "2px 10px", cursor: logRef.current.length === 0 ? "not-allowed" : "pointer", color: S.blue, opacity: logRef.current.length === 0 ? 0.4 : 1 }}
+          >
+            ↓ EXPORT CSV
+          </button>
         </div>
       </div>
     </div>

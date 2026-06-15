@@ -197,11 +197,10 @@ export function useTelemetry() {
           patch.lat = rawLat / scaleLat;
           patch.lon = rawLon / scaleLon;
         }
-        if (typeof msg.alt === "number") {
-          patch.depth = Math.abs(msg.alt) > 1000 ? Math.abs(msg.alt) / 1000 : Math.abs(msg.alt);
-        }
+        // ArduSub: relative_alt is depth in mm, negative = below surface
         if (typeof msg.relative_alt === "number") {
-          patch.depth = Math.abs(msg.relative_alt) > 1000 ? Math.abs(msg.relative_alt) / 1000 : Math.abs(msg.relative_alt);
+          const d = -msg.relative_alt / 1000;
+          if (d > 0) patch.depth = d;
         }
         if (typeof msg.hdg === "number") patch.heading = msg.hdg / 100;
         break;
@@ -225,11 +224,22 @@ export function useTelemetry() {
       case "VFR_HUD": {
         if (typeof msg.groundspeed === "number") patch.speed = msg.groundspeed;
         if (typeof msg.heading === "number") patch.heading = msg.heading;
-        if (typeof msg.alt === "number") patch.depth = Math.abs(msg.alt);
+        // ArduSub: alt in VFR_HUD is depth in metres, negative = below surface
+        if (typeof msg.alt === "number" && -msg.alt > 0) patch.depth = -msg.alt;
         break;
       }
 
-      case "ATTITUDE":
+      case "ATTITUDE": {
+        const toDegMaybe = (radOrDeg: number) => {
+          if (Math.abs(radOrDeg) <= Math.PI * 4) return (radOrDeg * 180) / Math.PI;
+          return radOrDeg;
+        };
+        if (typeof msg.roll === "number") patch.roll = toDegMaybe(msg.roll);
+        if (typeof msg.pitch === "number") patch.pitch = toDegMaybe(msg.pitch);
+        if (typeof msg.yaw === "number") patch.yaw = toDegMaybe(msg.yaw);
+        break;
+      }
+
       case "AHRS2": {
         const toDegMaybe = (radOrDeg: number) => {
           if (Math.abs(radOrDeg) <= Math.PI * 4) return (radOrDeg * 180) / Math.PI;
@@ -238,7 +248,7 @@ export function useTelemetry() {
         if (typeof msg.roll === "number") patch.roll = toDegMaybe(msg.roll);
         if (typeof msg.pitch === "number") patch.pitch = toDegMaybe(msg.pitch);
         if (typeof msg.yaw === "number") patch.yaw = toDegMaybe(msg.yaw);
-        if (typeof msg.yaw_deg === "number") patch.yaw = msg.yaw_deg;
+        if (typeof msg.altitude === "number") patch.depth = Math.abs(msg.altitude);
         break;
       }
 

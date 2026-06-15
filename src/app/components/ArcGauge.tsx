@@ -36,7 +36,7 @@ export function ArcGauge({ value, max, color, label, unit, sub }: ArcGaugeProps)
         )}
         <text x={cx} y={cy - 4} textAnchor="middle" dominantBaseline="middle"
           style={{ fontSize: 14, fontWeight: 700, fill: "#0f172a", fontFamily: "JetBrains Mono, monospace" }}>
-          {typeof value === "number" ? (value % 1 === 0 ? value : value.toFixed(1)) : value}
+          {typeof value === "number" ? value.toFixed(1) : value}
         </text>
         <text x={cx} y={cy + 10} textAnchor="middle" dominantBaseline="middle"
           style={{ fontSize: 9, fill: "#94a3b8", fontFamily: "JetBrains Mono, monospace" }}>
