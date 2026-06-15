@@ -29,6 +29,7 @@ export function WebRtcCamPanel({ camId, baseUrl, className }: Props) {
       <iframe
         title={`${camId} stream`}
         src={playerUrl}
+        allow="autoplay; fullscreen; picture-in-picture"
         style={{
           position: "absolute",
           inset: 0,
