@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useCallback } from "react";
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Area, AreaChart } from "recharts";
-import { useTelemetry } from "./components/useTelemetry";
+import { useTelemetry } from "./hooks/useTelemetry";
+import { useRC, RCState } from "./hooks/useRC";
 import { MissionPlannerAttitudeIndicator } from "./components/MissionPlannerAttitudeIndicator";
 import { SensorCard } from "./components/SensorCard";
 import { ThreeTrajectory } from "./components/ThreeTrajectory";
@@ -119,6 +120,7 @@ const LOG_COLS: (keyof LogRow)[] = [
 
 export default function App() {
   const tel = useTelemetry();
+  const { status: rcStatus, setArmed } = useRC();
   const trackRef = useRef<{ lat: number; lon: number }[]>([]);
   const anchorLat = 12.384;
   const anchorLon = 77.002;
@@ -176,11 +178,39 @@ export default function App() {
     { k: "STATUS", v: "ACT", color: S.green },
   ];
 
+  // Status dot class helper
+  const dotClassFor = (state: RCState | string): string => {
+    const stateStr = String(state);
+    const classes: Record<string, string> = {
+      active: "active",
+      gamepad_waiting: "warn",
+      stale: "warn",
+      vehicle_unreachable: "error"
+    };
+    return classes[stateStr] || "";
+  };
+
   return (
     <div style={{ fontFamily: "Inter, sans-serif", background: S.bgApp, width: "100vw", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden", color: S.textPrimary }}>
 
       {/* HEADER */}
       <div style={{ background: S.bgHeader, height: "6vh", display: "flex", alignItems: "center", paddingInline: 12, gap: 12, flexShrink: 0, borderBottom: `1px solid ${S.border}` }}>
+        {/* Connection Status Dots */}
+        <div style={{ display: "flex", gap: 8, marginRight: 8 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10 }}>
+            <span className={`dot ${tel.connected ? 'active' : 'error'}`} style={{ width: 8, height: 8, borderRadius: "50%", background: tel.connected ? S.green : S.red }} />
+            Video
+          </span>
+          <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10 }}>
+            <span className={`dot ${tel.connected ? 'active' : 'error'}`} style={{ width: 8, height: 8, borderRadius: "50%", background: tel.connected ? S.green : S.red }} />
+            Telemetry
+          </span>
+          <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10 }}>
+            <span className={`dot ${dotClassFor(rcStatus.state)}`} style={{ width: 8, height: 8, borderRadius: "50%", background: rcStatus.state === 'active' ? S.green : rcStatus.state === 'gamepad_waiting' || rcStatus.state === 'stale' ? '#d6a145' : rcStatus.state === 'vehicle_unreachable' ? S.red : '#555' }} />
+            RC
+          </span>
+        </div>
+        <div style={{ width: 1, height: 24, background: S.border, marginInline: 4 }} />
         <span style={{ color: "#fff", fontSize: 13, fontFamily: "JetBrains Mono, monospace", fontWeight: 600, letterSpacing: "0.15em" }}>Ground Control</span>
         <Badge bg="#14532d" color="#4ade80">ARMED</Badge>
         <Badge bg="#1e3a8a" color="#60a5fa">STABILIZE</Badge>
