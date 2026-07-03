@@ -22,8 +22,9 @@ const rcService = new RCService(statusService);
 telemetryService.start();
 rcService.start();
 
-// WebSocket for combined bridge (telemetry + RC input)
+// Bridge WebSocket - handles both telemetry (via iframe) and RC input
 wss.on('connection', (ws) => {
+  rcService.onClientConnected();
   statusService.publish('rc', 'gamepad_waiting');
   
   ws.on('message', (data) => {
