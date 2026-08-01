@@ -8,6 +8,8 @@ import { ThreeTrajectory } from "./components/ThreeTrajectory";
 import { ROVMap } from "./components/ROVMap";
 import { WebRtcCamPanel } from "./components/WebRtcCamPanel";
 import { SonarPlotter } from "./components/SonarPlotter";
+import { DataPanel } from "./components/DataPanel";
+import { LogRow } from "./lib/log";
 
 const S = {
   blue: "#0284c7",
@@ -106,18 +108,6 @@ function CamWithOSD({ camId, baseUrl, tel }: { camId: string, baseUrl: string, t
 
 type HeaderParam = { k: string; v: string; color: string };
 
-type LogRow = {
-  t: number; depth: number; speed: number; battery: number; voltage: number;
-  roll: number; pitch: number; yaw: number; heading: number;
-  ph: number; temp: number; conductivity: number; tds: number; do_: number; sonar: number;
-  lat: number; lon: number;
-};
-
-const LOG_COLS: (keyof LogRow)[] = [
-  "t","depth","speed","battery","voltage","roll","pitch","yaw","heading",
-  "ph","temp","conductivity","tds","do_","sonar","lat","lon",
-];
-
 export default function App() {
   const tel = useTelemetry();
   const { status: rcStatus, setArmed } = useRC();
@@ -126,6 +116,7 @@ export default function App() {
   const anchorLon = 77.002;
 
   const [recording, setRecording] = useState(false);
+  const [panelExpanded, setPanelExpanded] = useState(false);
   const logRef = useRef<LogRow[]>([]);
   const recStartRef = useRef<number>(0);
 
@@ -156,18 +147,9 @@ export default function App() {
     });
   }, []);
 
-  const exportCsv = useCallback(() => {
-    const rows = logRef.current;
-    if (rows.length === 0) return;
-    const header = LOG_COLS.join(",");
-    const body = rows.map((r) => LOG_COLS.map((k) => r[k]).join(",")).join("\n");
-    const blob = new Blob([header + "\n" + body], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `rov_log_${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const clearLog = useCallback(() => {
+    logRef.current = [];
+    recStartRef.current = Date.now();
   }, []);
 
   const paramGrid: HeaderParam[] = [
@@ -246,54 +228,62 @@ export default function App() {
         </div>
       </div>
 
-      {/* MAIN ROW */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr", flex: "0 0 60vh", gap: 8, padding: 8, paddingBottom: 0 }}>
-        {/* CAM 1 */}
-        <CamWithOSD camId="cam1" baseUrl="http://blueos-avahi.local:8889" tel={tel} />
-
-        {/* CAM 2 */}
-        <CamWithOSD camId="cam2" baseUrl="http://blueos-avahi.local:8889" tel={tel} />
-      </div>
-
-      {/* BOTTOM ROW */}
-      <div style={{ display: "grid", gridTemplateColumns: "240px 1fr 1fr 1fr", gap: 8, padding: 8, paddingTop: 8, flex: "0 0 30vh" }}>
-
-        {/* MAP */}
-        <Panel style={{ overflow: "hidden" }}>
-          <ROVMap
-            lat={tel.lat}
-            lon={tel.lon}
-            heading={tel.heading}
-            track={trackRef.current}
-            anchorLat={anchorLat}
-            anchorLon={anchorLon}
-          />
-        </Panel>
-
-        {/* SONAR PLOTTER (Replaced Sensor Trends Plot) */}
-        <Panel style={{ padding: 8, display: "flex", flexDirection: "column" }}>
-          {label("Sonar Radar")}
-          <div style={{ flex: 1, minHeight: 0, marginTop: 4 }}>
-            <SonarPlotter distance={tel.sonar} />
+      {/* MAIN CONTENT + SIDE PANEL */}
+      <div style={{ flex: 1, display: "flex", overflow: "hidden", position: "relative" }}>
+        {/* Main grid area */}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+          {/* CAMERA ROW */}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr", flex: "0 0 60vh", gap: 8, padding: 8, paddingBottom: 0 }}>
+            <CamWithOSD camId="cam1" baseUrl="http://blueos-avahi.local:8889" tel={tel} />
+            <CamWithOSD camId="cam2" baseUrl="http://blueos-avahi.local:8889" tel={tel} />
           </div>
-        </Panel>
 
-        {/* 3D TRAJECTORY */}
-        <Panel style={{ overflow: "hidden" }}>
-          <ThreeTrajectory trajectory={tel.trajectory} />
-        </Panel>
+          {/* BOTTOM ROW */}
+          <div style={{ display: "grid", gridTemplateColumns: "240px 1fr 1fr 1fr", gap: 8, padding: 8, paddingTop: 8, flex: "0 0 30vh" }}>
+            <Panel style={{ overflow: "hidden" }}>
+              <ROVMap
+                lat={tel.lat}
+                lon={tel.lon}
+                heading={tel.heading}
+                track={trackRef.current}
+                anchorLat={anchorLat}
+                anchorLon={anchorLon}
+              />
+            </Panel>
 
-        {/* WATER QUALITY SENSORS (Embedded readings) */}
-        <Panel style={{ padding: 8, overflow: "hidden" }}>
-          {label("Water Quality Sensors")}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 6 }}>
-            <SensorCard label="pH" value={tel.ph} unit="" color={S.purple} min={0} max={14} normalMin={6.5} normalMax={8.5} />
-            <SensorCard label="Temperature" value={tel.temp} unit="°C" color={S.amber} min={0} max={50} normalMin={10} normalMax={35} />
-            <SensorCard label="Conductivity" value={tel.conductivity} unit="mS/cm" color={S.blue} min={0} max={10} normalMin={0.5} normalMax={5} />
-            <SensorCard label="TDS" value={tel.tds} unit="ppm" color={S.green} min={0} max={2000} normalMin={100} normalMax={1500} decimals={0} />
-            <SensorCard label="Sonar" value={tel.sonar} unit="m" color={S.red} min={0} max={15} normalMin={1.5} normalMax={15} />
+            <Panel style={{ padding: 8, display: "flex", flexDirection: "column" }}>
+              {label("Sonar Radar")}
+              <div style={{ flex: 1, minHeight: 0, marginTop: 4 }}>
+                <SonarPlotter distance={tel.sonar} />
+              </div>
+            </Panel>
+
+            <Panel style={{ overflow: "hidden" }}>
+              <ThreeTrajectory trajectory={tel.trajectory} />
+            </Panel>
+
+            <Panel style={{ padding: 8, overflow: "hidden" }}>
+              {label("Water Quality Sensors")}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 6 }}>
+                <SensorCard label="pH" value={tel.ph} unit="" color={S.purple} min={0} max={14} normalMin={6.5} normalMax={8.5} />
+                <SensorCard label="Temperature" value={tel.temp} unit="°C" color={S.amber} min={0} max={50} normalMin={10} normalMax={35} />
+                <SensorCard label="Conductivity" value={tel.conductivity} unit="mS/cm" color={S.blue} min={0} max={10} normalMin={0.5} normalMax={5} />
+                <SensorCard label="TDS" value={tel.tds} unit="ppm" color={S.green} min={0} max={2000} normalMin={100} normalMax={1500} decimals={0} />
+                <SensorCard label="Sonar" value={tel.sonar} unit="m" color={S.red} min={0} max={15} normalMin={1.5} normalMax={15} />
+              </div>
+            </Panel>
           </div>
-        </Panel>
+        </div>
+
+        {/* DATA PANEL (collapsible right side) */}
+        <DataPanel
+          recording={recording}
+          logRef={logRef}
+          onToggleRecording={toggleRecording}
+          onClearLog={clearLog}
+          expanded={panelExpanded}
+          onToggleExpanded={() => setPanelExpanded((p) => !p)}
+        />
       </div>
 
       {/* STATUS BAR */}
@@ -301,20 +291,25 @@ export default function App() {
         <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: tel.connected ? S.green : S.red }}>
           {tel.connected ? "● WS MAVLINK LIVE" : "○ WS MAVLINK OFFLINE"}
         </span>
-        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>LOG SIZE {tel.logSize.toFixed(1)} MB</span>
+        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>
+          LOG SIZE {tel.logSize.toFixed(1)} MB
+        </span>
+        <span style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", color: S.textMuted }}>
+          INS: <b style={{ color: tel.ins.status === "gps_locked" ? S.green : tel.ins.status === "dead_reckoning" ? S.red : S.amber }}>
+            {tel.ins.status === "gps_locked" ? "GPS" : tel.ins.status === "dead_reckoning" ? "DR" : tel.ins.status === "coasting" ? "COAST" : "INIT"}
+          </b>
+          {tel.ins.status !== "init" && (
+            <span style={{ color: S.textHint, marginLeft: 4 }}>
+              ±{tel.ins.uncertainty.toFixed(1)}m
+            </span>
+          )}
+        </span>
         <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
           <button
             onClick={toggleRecording}
             style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", background: "transparent", border: `1px solid ${recording ? S.red : S.green}`, borderRadius: 4, padding: "2px 10px", cursor: "pointer", color: recording ? S.red : S.green }}
           >
             {recording ? "■ STOP REC" : "● START REC"}
-          </button>
-          <button
-            onClick={exportCsv}
-            disabled={logRef.current.length === 0}
-            style={{ fontSize: 10, fontFamily: "JetBrains Mono, monospace", background: "transparent", border: `1px solid ${S.blue}`, borderRadius: 4, padding: "2px 10px", cursor: logRef.current.length === 0 ? "not-allowed" : "pointer", color: S.blue, opacity: logRef.current.length === 0 ? 0.4 : 1 }}
-          >
-            ↓ EXPORT CSV
           </button>
         </div>
       </div>

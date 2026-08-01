@@ -10,6 +10,8 @@ export interface TelemetryAlert {
   text: string;
 }
 
+export type InsStatus = "gps_locked" | "dead_reckoning" | "coasting" | "init";
+
 export interface TelemetryState {
   connected: boolean;
   battery: number;
@@ -52,6 +54,30 @@ export interface TelemetryState {
   calcPosX: number;
   calcPosY: number;
   calcPosZ: number;
+  /** INS (Inertial Navigation System) fusion state */
+  ins: {
+    /** Current fusion status */
+    status: InsStatus;
+    /** Dead-reckoned position (local NED frame, meters from anchor) */
+    drX: number;
+    drY: number;
+    drZ: number;
+    /** GPS-fused position (local NED frame, meters from anchor) */
+    posX: number;
+    posY: number;
+    posZ: number;
+    /** GPS-fused lat/lon */
+    lat: number;
+    lon: number;
+    /** Position uncertainty radius (meters) — grows during GPS loss */
+    uncertainty: number;
+    /** Time since last GPS fix (seconds) */
+    gpsAge: number;
+    /** GPS satellite count */
+    satellites: number;
+    /** GPS fix type (0=none, 2=2D, 3=3D, 4=DGPS, 5=RTK) */
+    fixType: number;
+  };
 }
 
 const INIT: TelemetryState = {
@@ -65,7 +91,17 @@ const INIT: TelemetryState = {
   packets: 14832, points: 2401, logSize: 1.2,
   vehicleMode: "MODE", armed: false, alerts: [],
   depthHistory: [], sensorHistory: [], trajectory: [],
-  velx: 0, vely: 0, velz: 0, calcPosX: 0, calcPosY: 0, calcPosZ: 0
+  velx: 0, vely: 0, velz: 0, calcPosX: 0, calcPosY: 0, calcPosZ: 0,
+  ins: {
+    status: "init",
+    drX: 0, drY: 0, drZ: 0,
+    posX: 0, posY: 0, posZ: 0,
+    lat: 12.384, lon: 77.002,
+    uncertainty: 0,
+    gpsAge: 0,
+    satellites: 0,
+    fixType: 0,
+  },
 };
 
 // Use WS URL from window.__MAVLINK_WS_URL if set by useRC, otherwise default
@@ -77,7 +113,7 @@ const getWsUrl = () => {
     || "ws://192.168.2.2/mavlink2rest/ws/mavlink";
 };
 
-type PartialTelemetry = Partial<Omit<TelemetryState, "depthHistory" | "sensorHistory" | "trajectory" | "alerts" | "calcPosX" | "calcPosY" | "calcPosZ">>;
+type PartialTelemetry = Partial<Omit<TelemetryState, "depthHistory" | "sensorHistory" | "trajectory" | "alerts" | "calcPosX" | "calcPosY" | "calcPosZ" | "ins">>;
 
 export function useTelemetry() {
   const [state, setState] = useState<TelemetryState>(INIT);
@@ -91,6 +127,45 @@ export function useTelemetry() {
   const MAX_DEPTH_DELTA_PER_SAMPLE = 0.8;
   const systemStartMsRef = useRef<number | null>(null);
   const lastVelRef = useRef<{ vx: number; vy: number; vz: number }>({ vx: 0, vy: 0, vz: 0 });
+
+  // ---- INS navigation state ----
+  const insRef = useRef({
+    drX: 0, drY: 0, drZ: 0,          // dead-reckoned position (NED, m)
+    posX: 0, posY: 0, posZ: 0,        // GPS-fused position (NED, m)
+    lat: 12.384, lon: 77.002,          // GPS-fused lat/lon
+    uncertainty: 1,                     // position uncertainty (m)
+    gpsAge: 0,                          // seconds since last GPS fix
+    satellites: 0,
+    fixType: 0,
+    status: "init" as InsStatus,
+    lastGpsTime: 0,                     // timestamp of last GPS fix
+    anchorLat: 12.384, anchorLon: 77.002,
+    lastVelUpdate: Date.now(),          // for velocity integration delta-t
+  });
+
+  /** Convert degrees to radians */
+  const deg2rad = (d: number) => (d * Math.PI) / 180;
+
+  /** Compute approximate NED (in meters) from lat/lon difference relative to anchor */
+  const latLonToNed = (lat: number, lon: number, anchorLat: number, anchorLon: number) => {
+    const dlat = deg2rad(lat - anchorLat);
+    const dlon = deg2rad(lon - anchorLon);
+    const avgLat = deg2rad((lat + anchorLat) / 2);
+    const x = dlon * 6371000 * Math.cos(avgLat); // East (m)
+    const y = dlat * 6371000;                      // North (m)
+    return { x, y };
+  };
+
+  /** Convert NED position back to lat/lon */
+  const nedToLatLon = (x: number, y: number, anchorLat: number, anchorLon: number) => {
+    const avgLat = deg2rad(anchorLat);
+    const dlat = y / 6371000;
+    const dlon = x / (6371000 * Math.cos(avgLat));
+    return {
+      lat: anchorLat + (dlat * 180) / Math.PI,
+      lon: anchorLon + (dlon * 180) / Math.PI,
+    };
+  };
 
   const medianOf = (arr: number[]) => {
     if (arr.length === 0) return null;
@@ -251,6 +326,79 @@ export function useTelemetry() {
     return { patch, seq };
   };
 
+/**
+   * INS update: dead-reckoning velocity integration + GPS complementary fusion.
+   * Called every time we have a depth update (i.e., ~10 Hz).
+   */
+  const updateIns = (latGps: number | undefined, lonGps: number | undefined, velx: number, vely: number, velz: number) => {
+    const now = Date.now();
+    const dt = Math.min((now - insRef.current.lastVelUpdate) / 1000, 0.5); // cap at 500ms
+    insRef.current.lastVelUpdate = now;
+
+    const ins = insRef.current;
+
+    // ---- 1. Dead-reckoning: integrate velocity in NED frame ----
+    // vx = East velocity (m/s), vy = North velocity (m/s), vz = Down velocity (m/s)
+    ins.drX += velx * dt;
+    ins.drY += vely * dt;
+    ins.drZ += velz * dt;
+
+    // ---- 2. GPS fusion (complementary filter) ----
+    const hasGps = typeof latGps === "number" && Number.isFinite(latGps)
+      && typeof lonGps === "number" && Number.isFinite(lonGps)
+      && Math.abs(latGps) > 0.01; // non-zero
+
+    if (hasGps) {
+      // Convert GPS lat/lon to NED relative to anchor
+      const ned = latLonToNed(latGps!, lonGps!, ins.anchorLat, ins.anchorLon);
+
+      // Complementary filter: blend GPS position with dead-reckoned position
+      // GPS weight = 0.95 (strong GPS), DR weight = 0.05 (avoid jitter)
+      // When GPS is fresh, weight is high; when GPS is lost, weight decays
+      const gpsWeight = Math.max(0.05, 0.95 - ins.gpsAge * 0.005); // decays over ~190s
+      const drWeight = 1 - gpsWeight;
+
+      ins.posX = gpsWeight * ned.x + drWeight * ins.drX;
+      ins.posY = gpsWeight * ned.y + drWeight * ins.drY;
+      ins.posZ = gpsWeight * 0 + drWeight * ins.drZ; // depth from pressure sensor, not GPS
+
+      // Update GPS-fused lat/lon
+      const fused = nedToLatLon(ins.posX, ins.posY, ins.anchorLat, ins.anchorLon);
+      ins.lat = fused.lat;
+      ins.lon = fused.lon;
+
+      // Reset GPS age and reduce uncertainty
+      ins.gpsAge = 0;
+      ins.uncertainty = Math.max(0.5, ins.uncertainty * 0.9); // shrink uncertainty
+      ins.lastGpsTime = now;
+      ins.status = "gps_locked";
+    } else {
+      // No GPS: propagate dead-reckoned position
+      ins.gpsAge += dt;
+      ins.posX = ins.drX;
+      ins.posY = ins.drY;
+      ins.posZ = ins.drZ;
+
+      // Update lat/lon from dead-reckoned position
+      const fused = nedToLatLon(ins.posX, ins.posY, ins.anchorLat, ins.anchorLon);
+      ins.lat = fused.lat;
+      ins.lon = fused.lon;
+
+      // Grow uncertainty over time (drift ~ 1% of distance traveled)
+      const drift = Math.sqrt(ins.drX * ins.drX + ins.drY * ins.drY) * 0.01;
+      ins.uncertainty = Math.max(0.5, ins.uncertainty + drift * dt + 0.05 * dt);
+
+      // Update status based on GPS age
+      if (ins.gpsAge > 30) {
+        ins.status = "dead_reckoning";
+      } else if (ins.gpsAge > 5) {
+        ins.status = "coasting";
+      } else if (ins.status === "init") {
+        ins.status = "coasting";
+      }
+    }
+  };
+
   const pushHistoriesFromLatest = (tSec: number, depthRaw: number) => {
     const latest = latestRef.current;
     const depthVal = depthRaw, latVal = latest.lat, lonVal = latest.lon;
@@ -262,13 +410,16 @@ export function useTelemetry() {
     if (systemStartMsRef.current === null) systemStartMsRef.current = Date.now();
     const timeSinceStartSec = (Date.now() - systemStartMsRef.current) / 1000;
 
-    const calcPosX = lastVelRef.current.vx * timeSinceStartSec;
-    const calcPosZ = lastVelRef.current.vy * timeSinceStartSec;
-    const calcPosY = lastVelRef.current.vz * timeSinceStartSec;
-
+    // Update last velocity refs
     if (typeof velxVal === "number" && Number.isFinite(velxVal)) lastVelRef.current.vx = velxVal;
     if (typeof velyVal === "number" && Number.isFinite(velyVal)) lastVelRef.current.vy = velyVal;
     if (typeof velzVal === "number" && Number.isFinite(velzVal)) lastVelRef.current.vz = velzVal;
+
+    // ---- INS update ----
+    updateIns(latVal, lonVal, lastVelRef.current.vx, lastVelRef.current.vy, lastVelRef.current.vz);
+
+    // Get fused INS position for trajectory
+    const ins = insRef.current;
 
     // Robust depth filtering
     const nextRawWindow = [...depthRawWindowRef.current, depthVal].slice(-DEPTH_MEDIAN_WINDOW);
@@ -299,18 +450,38 @@ export function useTelemetry() {
         ? [...prev.sensorHistory.slice(-119), { t: tSec, ph: phVal as number, temp: tempVal as number, do_: doVal as number }]
         : prev.sensorHistory;
 
-      const anchorLat = 12.384, anchorLon = 77.002;
-      const hasLatLon = typeof latVal === "number" && Number.isFinite(latVal) && typeof lonVal === "number" && Number.isFinite(lonVal);
+      // Use INS-fused position for trajectory
+      const nextTrajectory = [
+        ...prev.trajectory.slice(-299),
+        { x: ins.posX, y: -quantize1dp(depthVal), z: ins.posY },
+      ];
 
-      const useVelocityPosition = (lastVelRef.current.vx !== 0) || (lastVelRef.current.vy !== 0) || (lastVelRef.current.vz !== 0);
-
-      const nextTrajectory = useVelocityPosition
-        ? [...prev.trajectory.slice(-299), { x: calcPosX, y: -quantize1dp(depthVal), z: calcPosZ }]
-        : hasLatLon
-          ? [...prev.trajectory.slice(-299), { x: ((lonVal as number) - anchorLon) * 111000, y: -quantize1dp(depthVal as number), z: ((latVal as number) - anchorLat) * 111000 }]
-          : prev.trajectory;
-
-      return { ...nextBase, depthHistory: nextDepthHistory, sensorHistory: nextSensorHistory, trajectory: nextTrajectory, calcPosX, calcPosY, calcPosZ };
+      return {
+        ...nextBase,
+        depthHistory: nextDepthHistory,
+        sensorHistory: nextSensorHistory,
+        trajectory: nextTrajectory,
+        calcPosX: ins.posX,
+        calcPosY: ins.posY,
+        calcPosZ: ins.posZ,
+        lat: ins.lat,
+        lon: ins.lon,
+        ins: {
+          status: ins.status,
+          drX: quantize1dp(ins.drX),
+          drY: quantize1dp(ins.drY),
+          drZ: quantize1dp(ins.drZ),
+          posX: quantize1dp(ins.posX),
+          posY: quantize1dp(ins.posY),
+          posZ: quantize1dp(ins.posZ),
+          lat: ins.lat,
+          lon: ins.lon,
+          uncertainty: Math.round(ins.uncertainty * 10) / 10,
+          gpsAge: Math.round(ins.gpsAge * 10) / 10,
+          satellites: ins.satellites,
+          fixType: ins.fixType,
+        },
+      };
     });
   };
 
