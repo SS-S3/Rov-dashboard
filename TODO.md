@@ -1,9 +1,17 @@
-# TODO — CSV Export, MATLAB Bathymetry Plots, INS Navigation
+# TODO — Comprehensive README for Rov-dashboard
 
-- [x] Create `src/app/lib/log.ts` — shared LogRow type, LOG_COLS, column labels, download helper
-- [x] Create `src/app/lib/bathymetry.ts` — CSV parsing (delimiter/header/column detection), IDW grid interpolation, depth colormap, MATLAB `.m` script generator, sample data generator
-- [x] Create `src/app/components/BathymetryPreview.tsx` — canvas renderer with 2D contour-map view and 3D isometric surface view
-- [x] Create `src/app/components/DataPanel.tsx` — collapsible right side panel: data-log section (record, columns, export/clear CSV) + bathymetry section (upload button, summary, view-mode toggle, preview, export MATLAB, load sample)
-- [x] Edit `src/app/hooks/useTelemetry.ts` — improve INS navigation: dead-reckoning velocity integration (NED), GPS complementary-fusion to bound drift, GPS-locked / dead-reckoning / coasting status
-- [x] Edit `src/app/App.tsx` — use shared log lib, add logCount/duration state, column-aware CSV export, clear log, wrap main rows with right-side DataPanel, remove duplicate status-bar export button
-- [x] Verify with `pnpm build` and `pnpm dev`
+## Goal
+
+Create a detailed README.md covering every feature, the full project structure definition, and all API endpoints / WebSocket protocol.
+
+## Steps
+
+- [x] Step 1: Gather project understanding (hooks, components, backend services, config)
+- [x] Step 2: Write Project Overview + Getting Started (install, run, env vars)
+- [x] Step 3: Write Architecture / Data Flow section
+- [x] Step 4: Write Project Structure Definition (annotated directory tree)
+- [x] Step 5: Document each feature (cameras, ADI, map, sonar, 3D trajectory, sensors, data log, bathymetry, RC control, telemetry, INS)
+- [x] Step 6: Document API endpoints + WebSocket protocol
+- [x] Step 7: Document component / hook / lib reference
+- [x] Step 8: Document MAVLink protocol reference
+- [x] Step 9: Review final README
